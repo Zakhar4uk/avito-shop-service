@@ -1,0 +1,12 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: balance-postgres
+    environment:
+      POSTGRES_DB: balance
+      POSTGRES_USER: balance
+      POSTGRES_PASSWORD: balance
+    ports:
+      - "5432:5432"
