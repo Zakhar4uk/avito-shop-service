@@ -14,8 +14,6 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
-var ErrUnauthorized = errors.New("unauthorized")
-
 type ctxKey string
 
 const UserIDKey ctxKey = "userID"
@@ -55,7 +53,7 @@ func AuthMiddleware(secret string) func(http.Handler) http.Handler {
 func UserIDFromContext(ctx context.Context) (int64, error) {
 	userID, ok := ctx.Value(UserIDKey).(int64)
 	if !ok {
-		return 0, ErrUnauthorized
+		return 0, errors.New("user not authenticated")
 	}
 	return userID, nil
 }

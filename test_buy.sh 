@@ -1,0 +1,48 @@
+#!/bin/bash
+echo "🧪 ТЕСТ ПОСЛЕ ДОБАВЛЕНИЯ МЕТОДА Buy 🧪"
+
+# 1. Останавливаем старый сервер
+pkill -f "main.go" 2>/dev/null || true
+
+# 2. Проверяем компиляцию
+echo "Проверяем компиляцию..."
+go build ./...
+if [ $? -ne 0 ]; then
+    echo "❌ Ошибка компиляции!"
+    exit 1
+fi
+echo "✅ Компиляция успешна"
+
+# 3. Запускаем сервер
+echo "Запускаем сервер..."
+go run cmd/app/main.go &
+SERVER_PID=$!
+sleep 3
+
+# 4. Тестируем
+TOKEN=$(curl -s -X POST http://localhost:8080/api/auth \
+  -d '{"username":"test_buy","password":"test"}' | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+
+echo "Токен: ${TOKEN:0:30}..."
+
+echo -e "\n1. Проверяем баланс:"
+curl -s -X GET http://localhost:8080/api/info \
+  -H "Authorization: Bearer $TOKEN" | grep -o '"coins":[0-9]*' | cut -d':' -f2
+
+echo -e "\n2. Покупаем sword:"
+curl -X POST http://localhost:8080/api/buy/sword \
+  -H "Authorization: Bearer $TOKEN" \
+  -w " → Статус: %{http_code}\n" \
+  -o /dev/null \
+  -s
+
+echo -e "\n3. Проверяем баланс после покупки:"
+curl -s -X GET http://localhost:8080/api/info \
+  -H "Authorization: Bearer $TOKEN" | grep -o '"coins":[0-9]*' | cut -d':' -f2
+
+echo -e "\n4. Проверяем инвентарь:"
+curl -s -X GET http://localhost:8080/api/info \
+  -H "Authorization: Bearer $TOKEN" | grep -o '"inventory":\[.*\]'
+
+# 5. Останавливаем сервер
+kill $SERVER_PID 2>/dev/null

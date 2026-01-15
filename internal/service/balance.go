@@ -1,128 +1,142 @@
+// internal/service/balance.go
 package service
 
 import (
 	"balance-service/internal/dto"
-	"balance-service/internal/middleware"
-	"balance-service/internal/model"
+	"balance-service/internal/errors"
 	"balance-service/internal/repository"
 	"context"
-	"database/sql"
-	"errors"
-	"log"
-)
-
-var (
-	ErrInvalidAmount     = errors.New("amount must be positive")
-	ErrInsufficientFunds = errors.New("insufficient funds")
-	ErrSameUser          = errors.New("cannot transfer to the same user")
-	ErrUserNotFound      = errors.New("user not found")
+	"fmt"
 )
 
 type BalanceService struct {
-	repo repository.BalanceRepository
+	users repository.UserRepository
+	merch repository.MerchRepository
+	tx    repository.TxManager
 }
 
-func NewBalanceService(repo repository.BalanceRepository) *BalanceService {
-	return &BalanceService{repo: repo}
+func NewBalanceService(
+	users repository.UserRepository,
+	merch repository.MerchRepository,
+	tx repository.TxManager,
+) *BalanceService {
+	return &BalanceService{
+		users: users,
+		merch: merch,
+		tx:    tx,
+	}
 }
 
-func (s *BalanceService) GetBalance(ctx context.Context, userID int64) (dto.BalanceResponse, error) {
-	requestID := middleware.GetRequestID(ctx)
-	log.Printf(
-		"[req_id=%s] fetching balance for user=%d",
-		requestID,
-		userID,
-	)
-	b, ok := s.repo.Get(userID)
-	if !ok {
-		return dto.BalanceResponse{}, ErrUserNotFound
-	}
-	return dto.BalanceResponse{
-		UserID: b.UserID,
-		Amount: b.Amount,
-	}, nil
-}
-
-func (s *BalanceService) Deposit(userID int64, amount int64) (model.Balance, error) {
-	if amount <= 0 {
-		return model.Balance{}, ErrInvalidAmount
-	}
-
-	b, err := s.repo.Deposit(userID, amount)
-	if err != nil {
-		return model.Balance{}, err
-	}
-	return *b, nil
-}
-
-func (s *BalanceService) Withdraw(userID int64, amount int64) (model.Balance, error) {
-	if amount <= 0 {
-		return model.Balance{}, ErrInvalidAmount
-	}
-
-	b, ok := s.repo.Get(userID)
-	if !ok {
-		return model.Balance{}, ErrUserNotFound
-	}
-	if b.Amount < amount {
-		return model.Balance{}, ErrInsufficientFunds
-	}
-
-	b2, err := s.repo.Withdraw(userID, amount)
-	if err == sql.ErrNoRows {
-		return model.Balance{}, ErrInsufficientFunds
-	}
-	if err != nil {
-		return model.Balance{}, ErrUserNotFound
-	}
-	return *b2, nil
-}
-
-func (s *BalanceService) Transfer(fromID, toID int64, amount int64) error {
-	if amount <= 0 {
-		return ErrInvalidAmount
-	}
-	if fromID == toID {
-		return ErrSameUser
-	}
-	from, ok := s.repo.Get(fromID)
-	if !ok {
-		return ErrUserNotFound
-	}
-
-	if from.Amount < amount {
-		return ErrInsufficientFunds
-	}
-
-	if _, ok := s.repo.Get(toID); !ok {
-		return ErrUserNotFound
-	}
-	err := s.repo.Transfer(fromID, toID, amount)
-
-	if err == repository.ErrNotFound {
-		return ErrUserNotFound
-	}
-	if err == repository.ErrInsufficientFunds {
-		return ErrInsufficientFunds
-	}
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
+// internal/service/balance.go
 func (s *BalanceService) GetInfo(ctx context.Context, userID int64) (*dto.InfoResponse, error) {
-	balance, ok := s.repo.Get(userID)
-	if !ok {
-		return nil, ErrUserNotFound
+	// 1. Получаем пользователя
+	user, err := s.users.GetByID(userID)
+	if err != nil {
+		return nil, fmt.Errorf("get user: %w", err)
 	}
 
+	// 2. Получаем инвентарь
+	inventoryItems, err := s.users.GetUserInventory(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("get inventory: %w", err)
+	}
+
+	// 3. Конвертируем в DTO
+	inventory := make([]dto.InventoryItem, len(inventoryItems))
+	for i, item := range inventoryItems {
+		inventory[i] = dto.InventoryItem{
+			Name:     item.ItemName,
+			Quantity: item.Quantity,
+			Price:    item.Price,
+		}
+	}
+
+	// TODO: Получить историю транзакций
 	return &dto.InfoResponse{
-		Coins:     balance.Amount,
-		Inventory: []dto.InventoryItem{},
+		Coins:     user.Coins,
+		Inventory: inventory,
 		CoinHistory: dto.CoinHistory{
 			Received: []dto.CoinTransfer{},
 			Sent:     []dto.CoinTransfer{},
 		},
 	}, nil
+}
+
+func (s *BalanceService) AddCoins(userID int64, amount int64) (*dto.InfoResponse, error) {
+	if amount <= 0 {
+		return nil, errors.ErrInvalidAmount
+	}
+
+	newCoins, err := s.users.AddCoins(userID, amount)
+	if err != nil {
+		return nil, err
+	}
+
+	return &dto.InfoResponse{
+		Coins:       newCoins,
+		Inventory:   []dto.InventoryItem{},
+		CoinHistory: dto.CoinHistory{},
+	}, nil
+}
+
+func (s *BalanceService) SubtractCoins(userID int64, amount int64) (*dto.InfoResponse, error) {
+	if amount <= 0 {
+		return nil, errors.ErrInvalidAmount
+	}
+
+	newCoins, err := s.users.SubtractCoins(userID, amount)
+	if err != nil {
+		return nil, err
+	}
+
+	return &dto.InfoResponse{
+		Coins:       newCoins,
+		Inventory:   []dto.InventoryItem{},
+		CoinHistory: dto.CoinHistory{},
+	}, nil
+}
+
+func (s *BalanceService) SendCoin(ctx context.Context, fromUserID int64, toUsername string, amount int64) error {
+	if amount <= 0 {
+		return errors.ErrInvalidAmount
+	}
+
+	fromUser, err := s.users.GetByID(fromUserID)
+	if err != nil {
+		return err
+	}
+
+	toUser, err := s.users.GetByUsername(toUsername)
+	if err != nil {
+		return err
+	}
+
+	if fromUser.ID == toUser.ID {
+		return errors.ErrSameUser
+	}
+
+	return s.users.SendCoinsTx(ctx, fromUser.ID, toUser.ID, amount)
+}
+
+func (s *BalanceService) Buy(ctx context.Context, userID int64, itemName string) error {
+	return s.tx.Do(ctx, func(ctx context.Context) error {
+		// 1. Получаем товар
+		item, err := s.merch.GetByName(ctx, itemName)
+		if err != nil {
+			return fmt.Errorf("get item: %w", err) // ErrMerchNotFound
+		}
+
+		// 2. Атомарно списываем средства (внутри транзакции)
+		_, err = s.users.SubtractCoinsTx(ctx, userID, item.Price)
+		if err != nil {
+			return fmt.Errorf("subtract coins: %w", err) // ErrInsufficientFunds
+		}
+
+		// 3. Добавляем товар пользователю
+		if err := s.merch.AddToUser(ctx, userID, item.Name); err != nil {
+			return fmt.Errorf("add to inventory: %w", err)
+		}
+
+		return nil
+	})
 }

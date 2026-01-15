@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"balance-service/internal/middleware"
+	"balance-service/internal/api/middleware"
 	"log"
 	"net/http"
 )

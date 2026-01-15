@@ -7,8 +7,9 @@ type InfoResponse struct {
 }
 
 type InventoryItem struct {
-	Type     string `json:"type"`
+	Name     string `json:"name"`
 	Quantity int    `json:"quantity"`
+	Price    int64  `json:"price"`
 }
 
 type CoinHistory struct {

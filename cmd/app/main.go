@@ -1,8 +1,9 @@
 package main
 
 import (
-	"balance-service/internal/api"
-	"balance-service/internal/middleware"
+	authHandler "balance-service/internal/api/auth"
+	balanceHandler "balance-service/internal/api/balance"
+	"balance-service/internal/api/middleware"
 	"balance-service/internal/repository"
 	"balance-service/internal/service"
 	"database/sql"
@@ -21,32 +22,34 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer db.Close()
 
 	if err := db.Ping(); err != nil {
 		log.Fatal(err)
 	}
 
-	log.Println("DB CONNECTED")
+	log.Println("✅ DB CONNECTED")
 
-	jwtSecret := "super-secret-key"
+	jwtSecret := "super-secret-key-change-in-production"
 
 	// =====================
 	// REPOSITORIES
 	// =====================
 	userRepo := repository.NewPostgresUserRepository(db)
-	balanceRepo := repository.NewPostgresBalanceRepository(db)
+	merchRepo := repository.NewPostgresMerchRepository(db)
+	txManager := repository.NewTxManager(db)
 
 	// =====================
 	// SERVICES
 	// =====================
 	authService := service.NewAuthService(userRepo)
-	balanceService := service.NewBalanceService(balanceRepo)
+	balanceService := service.NewBalanceService(userRepo, merchRepo, txManager)
 
 	// =====================
 	// HANDLERS
 	// =====================
-	authHandler := api.NewAuthHandler(authService, jwtSecret)
-	balanceHandler := api.NewHandler(balanceService)
+	authHandler := authHandler.NewHandler(authService, jwtSecret)
+	balanceHandler := balanceHandler.NewHandler(balanceService)
 
 	// =====================
 	// ROUTER
@@ -56,16 +59,29 @@ func main() {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Logger)
 
-	// PUBLIC
+	// PUBLIC ROUTES
 	r.Post("/api/auth", authHandler.Auth)
 
-	// PROTECTED
+	// HEALTH CHECK
+	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("OK"))
+	})
+
+	// PROTECTED ROUTES
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.AuthMiddleware(jwtSecret))
 
 		r.Get("/api/info", balanceHandler.Info)
+		r.Post("/api/add-coins", balanceHandler.AddCoins)
+		r.Post("/api/send-coin", balanceHandler.SendCoin)
+		r.Post("/api/subtract-coins", balanceHandler.SubtractCoins)
+		r.Post("/api/buy/{item}", balanceHandler.Buy)
 	})
 
-	log.Println("SERVER STARTED :8080")
-	http.ListenAndServe(":8080", r)
+	log.Println("🚀 SERVER STARTED ON :8080")
+
+	if err := http.ListenAndServe(":8080", r); err != nil {
+		log.Fatal("Server error:", err)
+	}
 }

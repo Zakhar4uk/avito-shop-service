@@ -1,15 +1,13 @@
-package api
+// internal/api/httputil/response.go
+package httputil
 
 import (
+	"balance-service/internal/dto"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
-
-	"balance-service/internal/dto"
-	"balance-service/internal/middleware"
-	"balance-service/internal/service"
 )
 
 func WriteError(w http.ResponseWriter, err error) {
@@ -42,20 +40,11 @@ func WriteError(w http.ResponseWriter, err error) {
 		code = "INVALID_NUMBER"
 		message = "invalid number format"
 
-	case errors.Is(err, service.ErrUserNotFound):
-		status = http.StatusNotFound
-		code = "USER_NOT_FOUND"
-		message = err.Error()
-
-	case errors.Is(err, service.ErrInvalidAmount):
-		status = http.StatusBadRequest
-		code = "INVALID_AMOUNT"
-		message = err.Error()
-
-	case errors.Is(err, middleware.ErrUnauthorized):
-		status = http.StatusUnauthorized
-		code = "UNAUTHORIZED"
-		message = "unauthorized"
+	// Добавь другие кастомные ошибки по необходимости
+	// case errors.Is(err, service.ErrUserNotFound):
+	//     status = http.StatusNotFound
+	//     code = "USER_NOT_FOUND"
+	//     message = err.Error()
 
 	default:
 		status = http.StatusInternalServerError
